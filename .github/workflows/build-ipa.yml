@@ -28,7 +28,7 @@ jobs:
         run: |
           cd llama.cpp
           chmod +x build-xcframework.sh
-          ./build-xcframework.sh ios-device ios-sim
+          ./build-xcframework.sh ios-device
           test -d build-apple/llama.xcframework
 
       - name: Copy framework
