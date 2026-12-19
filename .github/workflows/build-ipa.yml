@@ -1,0 +1,63 @@
+
+name: Build CinoGPT IPA
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build iOS application
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project CinoGPT.xcodeproj \
+            -scheme CinoGPT \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CinoGPT.app"
+
+          test -d "$APP_PATH"
+
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+
+          cp -R "$APP_PATH" \
+            "$RUNNER_TEMP/ipa/Payload/CinoGPT.app"
+
+          cd "$RUNNER_TEMP/ipa"
+
+          zip -qry \
+            "$GITHUB_WORKSPACE/CinoGPT-unsigned.ipa" \
+            Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: CinoGPT-unsigned-ipa
+          path: CinoGPT-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
