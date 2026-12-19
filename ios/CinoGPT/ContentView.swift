@@ -1,34 +1,37 @@
-
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @AppStorage("backendURL")
-    private var backendURL = ""
-
-    @State private var appKey =
-        KeychainStore.read(account: "appKey")
-
+    @StateObject private var modelManager = ModelManager()
     @State private var messages: [ChatMessage] = [
-        ChatMessage(
-            role: "assistant",
-            content: "Hi! I'm CinoGPT. What are we thinking about today?"
-        )
+        ChatMessage(role: "assistant", content: "Hi! I'm CinoGPT. Import your GGUF model to get started.")
     ]
-
     @State private var input = ""
     @State private var isSending = false
     @State private var errorText: String?
-    @State private var showingSettings = false
-
-    private let systemPrompt = """
-    You are CinoGPT, a helpful, intelligent and friendly AI.
-    Answer naturally, explain things clearly and admit when
-    you do not know something.
-    """
+    @State private var showingModelImporter = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(modelManager.isLoaded ? .green : .orange)
+                        .frame(width: 8, height: 8)
+                    Text(modelManager.statusText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        showingModelImporter = true
+                    } label: {
+                        Label("Import model", systemImage: "square.and.arrow.down")
+                            .font(.footnote.weight(.medium))
+                    }
+                    .disabled(modelManager.isLoading || isSending)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 10)
 
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -38,10 +41,10 @@ struct ContentView: View {
                                     .id(message.id)
                             }
 
-                            if isSending {
-                                HStack {
+                            if isSending || modelManager.isLoading {
+                                HStack(spacing: 8) {
                                     ProgressView()
-                                    Text("CinoGPT is thinking...")
+                                    Text(modelManager.isLoading ? "Loading model…" : "CinoGPT is thinking…")
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                     Spacer()
@@ -52,19 +55,15 @@ struct ContentView: View {
                         .padding(.vertical, 18)
                     }
                     .onChange(of: messages.count) { _ in
-                        if let last = messages.last {
-                            withAnimation {
-                                proxy.scrollTo(
-                                    last.id,
-                                    anchor: .bottom
-                                )
-                            }
+                        guard let last = messages.last else { return }
+                        withAnimation {
+                            proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
                 }
 
-                if let errorText {
-                    Text(errorText)
+                if let error = errorText ?? modelManager.errorMessage {
+                    Text(error)
                         .font(.footnote)
                         .foregroundStyle(.red)
                         .padding(.horizontal)
@@ -76,54 +75,48 @@ struct ContentView: View {
             .background(Color(uiColor: .systemBackground))
             .navigationTitle("CinoGPT")
             .navigationBarTitleDisplayMode(.inline)
-
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         messages = [
-                            ChatMessage(
-                                role: "assistant",
-                                content: "New conversation. What would you like to discuss?"
-                            )
+                            ChatMessage(role: "assistant", content: "New conversation. What would you like to discuss?")
                         ]
                         errorText = nil
                     } label: {
                         Image(systemName: "square.and.pencil")
                     }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
+                    .disabled(isSending)
                 }
             }
-
-            .sheet(isPresented: $showingSettings) {
-                SettingsView(
-                    backendURL: $backendURL,
-                    appKey: $appKey
-                )
+            .fileImporter(
+                isPresented: $showingModelImporter,
+                allowedContentTypes: [.data],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    guard url.pathExtension.lowercased() == "gguf" else {
+                        errorText = "Please select a .gguf model file."
+                        return
+                    }
+                    Task {
+                        await modelManager.importAndLoad(from: url)
+                    }
+                case .failure(let error):
+                    errorText = error.localizedDescription
+                }
             }
         }
     }
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 10) {
-
-            TextField(
-                "Message CinoGPT...",
-                text: $input,
-                axis: .vertical
-            )
-            .lineLimit(1...5)
-            .padding(12)
-            .background(
-                Color(uiColor: .secondarySystemBackground)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 20))
+            TextField("Message CinoGPT…", text: $input, axis: .vertical)
+                .lineLimit(1...5)
+                .padding(12)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 20))
 
             Button(action: send) {
                 Image(systemName: "arrow.up")
@@ -133,11 +126,7 @@ struct ContentView: View {
                     .background(Color.accentColor)
                     .clipShape(Circle())
             }
-            .disabled(
-                input.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                ).isEmpty || isSending
-            )
+            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !modelManager.isLoaded)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -145,65 +134,24 @@ struct ContentView: View {
     }
 
     private func send() {
-        let text = input.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return }
 
-        guard !text.isEmpty, !isSending else {
-            return
-        }
-
-        guard !backendURL.isEmpty, !appKey.isEmpty else {
-            errorText = "Configure your backend in Settings."
-            showingSettings = true
+        guard modelManager.isLoaded else {
+            errorText = "Import your Qwen GGUF model first."
             return
         }
 
         input = ""
         errorText = nil
-
-        messages.append(
-            ChatMessage(role: "user", content: text)
-        )
-
+        messages.append(ChatMessage(role: "user", content: text))
         isSending = true
 
         Task {
-            defer {
-                isSending = false
-            }
-
+            defer { isSending = false }
             do {
-                let history = messages.suffix(20).map {
-                    APIMessage(
-                        role: $0.role,
-                        content: $0.content
-                    )
-                }
-
-                let requestMessages = [
-                    APIMessage(
-                        role: "system",
-                        content: systemPrompt
-                    )
-                ] + history
-
-                let service = ChatService(
-                    baseURL: backendURL,
-                    appKey: appKey
-                )
-
-                let reply = try await service.send(
-                    messages: requestMessages
-                )
-
-                messages.append(
-                    ChatMessage(
-                        role: "assistant",
-                        content: reply
-                    )
-                )
-
+                let reply = try await modelManager.generateReply(for: messages)
+                messages.append(ChatMessage(role: "assistant", content: reply))
             } catch {
                 errorText = error.localizedDescription
             }
@@ -214,109 +162,25 @@ struct ContentView: View {
 private struct MessageBubble: View {
     let message: ChatMessage
 
-    private var isUser: Bool {
-        message.role == "user"
-    }
+    private var isUser: Bool { message.role == "user" }
 
     var body: some View {
         HStack {
-            if isUser {
-                Spacer(minLength: 45)
-            }
+            if isUser { Spacer(minLength: 45) }
 
             Text(message.content)
                 .textSelection(.enabled)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 11)
-                .foregroundStyle(
-                    isUser ? .white : .primary
-                )
+                .foregroundStyle(isUser ? .white : .primary)
                 .background(
-                    isUser
-                    ? Color.accentColor
-                    : Color(uiColor: .secondarySystemBackground)
+                    isUser ? Color.accentColor : Color(uiColor: .secondarySystemBackground)
                 )
-                .clipShape(
-                    RoundedRectangle(cornerRadius: 19)
-                )
+                .clipShape(RoundedRectangle(cornerRadius: 19))
 
-            if !isUser {
-                Spacer(minLength: 35)
-            }
+            if !isUser { Spacer(minLength: 35) }
         }
         .padding(.horizontal)
         .frame(maxWidth: .infinity)
-    }
-}
-
-private struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    @Binding var backendURL: String
-    @Binding var appKey: String
-
-    @State private var draftURL = ""
-    @State private var draftKey = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Backend") {
-                    TextField(
-                        "https://your-server.example.com",
-                        text: $draftURL
-                    )
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    .autocorrectionDisabled()
-
-                    SecureField(
-                        "Backend app key",
-                        text: $draftKey
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                }
-
-                Section {
-                    Text(
-                        "Your Hugging Face token belongs on the server, never in this app."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        backendURL = draftURL.trimmingCharacters(
-                            in: .whitespacesAndNewlines
-                        )
-
-                        appKey = draftKey
-
-                        KeychainStore.save(
-                            draftKey,
-                            account: "appKey"
-                        )
-
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                draftURL = backendURL
-                draftKey = appKey
-            }
-        }
     }
 }
