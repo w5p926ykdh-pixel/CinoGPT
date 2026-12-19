@@ -144,7 +144,6 @@ struct ContentView: View {
 
         input = ""
         errorText = nil
-        modelManager.errorMessage = nil
         messages.append(ChatMessage(role: "user", content: text))
         isSending = true
 
