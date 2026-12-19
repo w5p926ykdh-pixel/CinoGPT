@@ -3,7 +3,6 @@ name: Build CinoGPT IPA
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
@@ -13,11 +12,29 @@ jobs:
     runs-on: macos-15
 
     steps:
-      - name: Checkout repository
+      - name: Checkout CinoGPT
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+
+      - name: Install build tools
+        run: brew install xcodegen cmake
+
+      - name: Build llama.cpp XCFramework
+        run: |
+          cd llama.cpp
+          chmod +x build-xcframework.sh
+          ./build-xcframework.sh ios-device ios-sim
+          test -d build-apple/llama.xcframework
+
+      - name: Copy framework
+        run: |
+          mkdir -p ios/Frameworks
+          cp -R llama.cpp/build-apple/llama.xcframework ios/Frameworks/
 
       - name: Generate Xcode project
         working-directory: ios
@@ -39,25 +56,13 @@ jobs:
       - name: Package IPA
         run: |
           APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CinoGPT.app"
-
-          test -d "$APP_PATH"
-
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
-
-          cp -R "$APP_PATH" \
-            "$RUNNER_TEMP/ipa/Payload/CinoGPT.app"
-
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/CinoGPT.app"
           cd "$RUNNER_TEMP/ipa"
-
-          zip -qry \
-            "$GITHUB_WORKSPACE/CinoGPT-unsigned.ipa" \
-            Payload
+          zip -qry "$GITHUB_WORKSPACE/CinoGPT-unsigned.ipa" Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
-
         with:
           name: CinoGPT-unsigned-ipa
           path: CinoGPT-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 14
