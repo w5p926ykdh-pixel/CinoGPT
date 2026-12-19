@@ -24,6 +24,8 @@ targets:
     frameworks:
       - path: Frameworks/llama.xcframework
         embed: true
+      - sdk: Metal.framework
+      - sdk: Accelerate.framework
 
     settings:
       base:
