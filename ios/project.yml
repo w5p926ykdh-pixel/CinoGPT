@@ -4,19 +4,27 @@ name: CinoGPT
 options:
   bundleIdPrefix: com.cino.gpt
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.4"
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.4"
+
+packages: {}
 
 targets:
   CinoGPT:
     type: application
     platform: iOS
+
     sources:
       - CinoGPT
+
+    frameworks:
+      - path: Frameworks/llama.xcframework
+        embed: true
+
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cino.CinoGPT
