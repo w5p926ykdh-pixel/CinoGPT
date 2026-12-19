@@ -7,62 +7,92 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-15
 
     steps:
-      - name: Checkout CinoGPT
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout llama.cpp
-        uses: actions/checkout@v4
-        with:
-          repository: ggml-org/llama.cpp
-          path: llama.cpp
-
-      - name: Install build tools
-        run: brew install xcodegen cmake
-
-      - name: Build llama.cpp XCFramework
+      - name: Select Xcode
         run: |
-          cd llama.cpp
-          chmod +x build-xcframework.sh
-          ./build-xcframework.sh ios-device
-          test -d build-apple/llama.xcframework
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
 
-      - name: Copy framework
+      - name: Install XcodeGen
         run: |
+          brew install xcodegen
+
+      - name: Download llama.cpp XCFramework
+        run: |
+          mkdir -p /tmp/llama-unpacked
           mkdir -p ios/Frameworks
-          cp -R llama.cpp/build-apple/llama.xcframework ios/Frameworks/
+
+          curl -fL \
+            "https://github.com/w5p926ykdh-pixel/CinoGPT/releases/latest/download/llama-xcframework.zip" \
+            -o /tmp/llama-xcframework.zip
+
+          unzip -q /tmp/llama-xcframework.zip \
+            -d /tmp/llama-unpacked
+
+          XCFRAMEWORK_DIR=$(find /tmp/llama-unpacked \
+            -type d \
+            \( -name "llama-xcframework" -o -name "*.xcframework" \) \
+            -print -quit)
+
+          if [ -z "$XCFRAMEWORK_DIR" ]; then
+            echo "ERROR: XCFramework not found in ZIP"
+            find /tmp/llama-unpacked -maxdepth 4 -print
+            exit 1
+          fi
+
+          mv "$XCFRAMEWORK_DIR" ios/Frameworks/llama.xcframework
+
+          echo "XCFramework installed:"
+          ls -la ios/Frameworks/
 
       - name: Generate Xcode project
-        working-directory: ios
-        run: xcodegen generate
+        run: |
+          xcodegen generate --spec ios/project.yml
 
-      - name: Build iOS application
-        working-directory: ios
+      - name: Build iOS app
         run: |
           xcodebuild \
-            -project CinoGPT.xcodeproj \
+            -project ios/CinoGPT.xcodeproj \
             -scheme CinoGPT \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             build
 
       - name: Package IPA
         run: |
-          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CinoGPT.app"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/CinoGPT.app"
-          cd "$RUNNER_TEMP/ipa"
-          zip -qry "$GITHUB_WORKSPACE/CinoGPT-unsigned.ipa" Payload
+          APP_PATH="build/Build/Products/Release-iphoneos/CinoGPT.app"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: CinoGPT.app was not generated"
+            find build/Build/Products -maxdepth 4 -print
+            exit 1
+          fi
+
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+
+          mkdir -p output
+          cd Payload
+          zip -qr ../output/CinoGPT.ipa .
+          cd ..
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CinoGPT-unsigned-ipa
-          path: CinoGPT-unsigned.ipa
+          name: CinoGPT-IPA
+          path: output/CinoGPT.ipa
+          if-no-files-found: error
+          retention-days: 14
