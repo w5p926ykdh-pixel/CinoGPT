@@ -21,8 +21,8 @@ targets:
     sources:
       - CinoGPT
 
-    frameworks:
-      - path: Frameworks/llama.xcframework
+    dependencies:
+      - framework: Frameworks/llama.xcframework
         embed: true
       - sdk: Metal.framework
       - sdk: Accelerate.framework
