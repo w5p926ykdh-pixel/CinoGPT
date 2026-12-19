@@ -1,0 +1,28 @@
+
+name: Build llama.cpp Framework
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          path: llama.cpp
+
+      - name: Build iOS XCFramework
+        run: |
+          cd llama.cpp
+          chmod +x build-xcframework.sh
+          ./build-xcframework.sh ios-device
+
+      - name: Upload framework
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-xcframework
+          path: llama.cpp/build-apple/llama.xcframework
