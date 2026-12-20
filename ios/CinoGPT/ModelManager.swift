@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
+import NaturalLanguage
 
 @MainActor
 final class ModelManager: ObservableObject {
@@ -174,7 +175,8 @@ final class ModelManager: ObservableObject {
         imageData: Data? = nil,
         humour: Double = 0.35,
         emojiLevel: Int = 1,
-        autoHumour: Bool = false
+        autoHumour: Bool = false,
+        responseLanguage: String? = nil
     ) async throws -> String {
         let selectedEngine: LlamaEngine
         if imageData != nil {
@@ -199,7 +201,26 @@ final class ModelManager: ObservableObject {
         """
 
         let recentMessages = Array(messages.suffix(12))
-        var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
+        let latestUserText = recentMessages.last(where: { $0.role != "assistant" })?.content ?? ""
+        let detectedLanguage: String? = {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(latestUserText)
+            return recognizer.dominantLanguage?.rawValue
+        }()
+        let languageCode = responseLanguage ?? detectedLanguage
+        let languageName: String? = {
+            guard let code = languageCode?.lowercased() else { return nil }
+            if code.hasPrefix("tr") { return "Turkish" }
+            if code.hasPrefix("fr") { return "French" }
+            if code.hasPrefix("de") { return "German" }
+            if code.hasPrefix("en") { return "English" }
+            return Locale.current.localizedString(forLanguageCode: code) ?? code
+        }()
+        let languageInstruction = languageName.map {
+            "LANGUAGE REQUIREMENT: Reply entirely in \\($0). Do not begin in English, do not translate the user's message, and do not switch languages unless the user explicitly asks you to. This instruction overrides your default language."
+        } ?? "LANGUAGE REQUIREMENT: Reply in the same language as the user's latest message. Never default to English when the user writes in another language."
+        let completeSystem = system + "\\n" + languageInstruction
+        var prompt = "<|im_start|>system\\n\\(completeSystem)<|im_end|>\\n"
         for (index, message) in recentMessages.enumerated() {
             let role = message.role == "assistant" ? "assistant" : "user"
             let marker = (index == recentMessages.count - 1 && imageData != nil) ? "\n<__media__>" : ""
