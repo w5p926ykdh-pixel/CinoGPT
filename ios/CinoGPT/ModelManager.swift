@@ -25,6 +25,13 @@ final class ModelManager: ObservableObject {
         guard !isLoading, !isLoaded else { return }
 
         do {
+            // Ensure the app's Documents folder exists so iOS Files can expose
+            // it as "On My iPad > CinoGPT" when file sharing is enabled.
+            try FileManager.default.createDirectory(
+                at: documentsDirectory,
+                withIntermediateDirectories: true
+            )
+
             let files = try FileManager.default.contentsOfDirectory(
                 at: documentsDirectory,
                 includingPropertiesForKeys: [.isRegularFileKey],
