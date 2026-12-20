@@ -12,6 +12,8 @@ struct ContentView: View {
     @AppStorage("cinogpt.humour") private var humour = 0.35
     @AppStorage("cinogpt.emojiLevel") private var emojiLevel = 1
     @AppStorage("cinogpt.autoHumour") private var autoHumour = false
+    @AppStorage("cinogpt.voiceLanguage") private var voiceLanguage = "en-US"
+    @State private var showingVoiceMode = false
     @State private var showingSettings = false
     @State private var messages: [ChatMessage] = [
         ChatMessage(role: "assistant", content: "Hi! I'm CinoGPT. Import your GGUF model to get started.")
@@ -144,13 +146,10 @@ struct ContentView: View {
                         }
                         .accessibilityLabel(autoHumour ? "Turn off Auto-Humour" : "Turn on Auto-Humour")
 
-                        Button {
-                            if let latest = messages.last(where: { $0.role == "assistant" }) {
-                                speechManager.speak(latest.content)
-                            }
-                        } label: {
-                            Image(systemName: "speaker.wave.2")
+                        Button { showingVoiceMode = true } label: {
+                            Image(systemName: "waveform")
                         }
+                        .accessibilityLabel("Open Voice Mode")
                         Button {
                             showingSettings = true
                         } label: {
@@ -172,6 +171,9 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView(humour: $humour, emojiLevel: $emojiLevel)
+            }
+            .sheet(isPresented: $showingVoiceMode) {
+                VoiceModeView(modelManager: modelManager, speechManager: speechManager, messages: $messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour, language: $voiceLanguage)
             }
             .fileImporter(
                 isPresented: $showingModelImporter,
@@ -234,7 +236,7 @@ struct ContentView: View {
                 .accessibilityLabel("Choose a photo")
 
                 Button {
-                    speechManager.startRecording { transcript in
+                    speechManager.startRecording(language: voiceLanguage) { transcript, _ in
                         input = transcript
                     }
                 } label: {
@@ -387,6 +389,117 @@ private struct SettingsView: View {
     }
 }
 
+private struct VoiceLanguage: Identifiable {
+    let id: String
+    let name: String
+    let flag: String
+    static let all = [
+        VoiceLanguage(id: "tr-TR", name: "Türkçe", flag: "🇹🇷"),
+        VoiceLanguage(id: "fr-FR", name: "Français", flag: "🇫🇷"),
+        VoiceLanguage(id: "en-US", name: "English", flag: "🇬🇧"),
+        VoiceLanguage(id: "de-DE", name: "Deutsch", flag: "🇩🇪")
+    ]
+}
+
+private struct VoiceModeView: View {
+    @ObservedObject var modelManager: ModelManager
+    @ObservedObject var speechManager: SpeechManager
+    @Binding var messages: [ChatMessage]
+    let humour: Double
+    let emojiLevel: Int
+    let autoHumour: Bool
+    @Binding var language: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var transcript = ""
+    @State private var status = "Choose a language and start speaking."
+    @State private var handsFree = true
+    @State private var speakReplies = true
+    @State private var isThinking = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Picker("Language", selection: $language) {
+                    ForEach(VoiceLanguage.all) { item in
+                        Text("\(item.flag) \(item.name)").tag(item.id)
+                    }
+                }
+                .pickerStyle(.segmented).padding(.horizontal)
+                Spacer()
+                Image(systemName: speechManager.isRecording ? "waveform.circle.fill" : "waveform.circle")
+                    .font(.system(size: 82))
+                    .foregroundStyle(speechManager.isRecording ? .red : Color.accentColor)
+                Text(speechManager.isRecording ? "Listening…" : isThinking ? "CinoGPT is thinking…" : "Voice Mode")
+                    .font(.title2.weight(.semibold))
+                Text(status).font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal)
+                ScrollView {
+                    Text(transcript.isEmpty ? "Your words will appear here…" : transcript)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding()
+                        .background(Color(uiColor: .secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                }.frame(maxHeight: 140).padding(.horizontal)
+                Toggle("Hands-free conversation", isOn: $handsFree).padding(.horizontal)
+                Toggle("Speak CinoGPT's replies", isOn: $speakReplies).padding(.horizontal)
+                HStack(spacing: 12) {
+                    Button {
+                        if speechManager.isRecording {
+                            speechManager.stopRecording()
+                            status = "Recording stopped. Review your words, then send."
+                        } else {
+                            transcript = ""
+                            status = "Listening on this iPad. No cloud transcription."
+                            speechManager.startRecording(language: language) { text, isFinal in
+                                transcript = text
+                                if isFinal && handsFree && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    sendTranscript(text)
+                                }
+                            } onError: { status = $0 }
+                        }
+                    } label: {
+                        Label(speechManager.isRecording ? "Stop" : "Speak", systemImage: speechManager.isRecording ? "stop.fill" : "mic.fill")
+                            .frame(maxWidth: .infinity).padding()
+                            .background(speechManager.isRecording ? Color.red : Color.accentColor)
+                            .foregroundStyle(.white).clipShape(RoundedRectangle(cornerRadius: 15))
+                    }.disabled(isThinking || !modelManager.isLoaded)
+                    Button { sendTranscript(transcript) } label: {
+                        Label("Send", systemImage: "arrow.up")
+                            .frame(maxWidth: .infinity).padding()
+                            .background(Color(uiColor: .secondarySystemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 15))
+                    }.disabled(transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isThinking || !modelManager.isLoaded)
+                }.padding(.horizontal)
+                Spacer(minLength: 4)
+            }.padding(.top, 18)
+            .navigationTitle("Voice Mode").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { speechManager.stopRecording(); dismiss() }
+                }
+            }
+        }.onDisappear { speechManager.stopRecording() }
+    }
+
+    private func sendTranscript(_ text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !isThinking else { return }
+        speechManager.stopRecording()
+        transcript = ""
+        messages.append(ChatMessage(role: "user", content: cleaned))
+        isThinking = true
+        status = "Thinking locally…"
+        Task {
+            defer { isThinking = false }
+            do {
+                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour)
+                messages.append(ChatMessage(role: "assistant", content: reply))
+                status = "Ready. Speak whenever you are."
+                if speakReplies { speechManager.speak(reply, language: language) }
+            } catch { status = error.localizedDescription }
+        }
+    }
+}
+
 @MainActor
 private final class SpeechManager: ObservableObject {
     @Published private(set) var isRecording = false
@@ -394,94 +507,89 @@ private final class SpeechManager: ObservableObject {
     private let synthesizer = AVSpeechSynthesizer()
     private var recognitionTask: SFSpeechRecognitionTask?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private let recognizer = SFSpeechRecognizer()
 
-    func speak(_ text: String) {
+    func speak(_ text: String, language: String? = nil) {
         synthesizer.stopSpeaking(at: .immediate)
-
-        // Detect the language of the actual reply instead of always using
-        // the iPad's default voice (which may be a different language).
-        let languageDetector = NLLanguageRecognizer()
-        languageDetector.processString(text)
-        let detectedLanguage = languageDetector.dominantLanguage?.rawValue
-
-        let matchingVoice = detectedLanguage.flatMap { code in
-            AVSpeechSynthesisVoice(language: code)
-                ?? AVSpeechSynthesisVoice.speechVoices().first {
-                    $0.language == code || $0.language.hasPrefix(code + "-")
-                }
-        }
-
+        let detector = NLLanguageRecognizer()
+        detector.processString(text)
+        let preferred = language ?? detector.dominantLanguage?.rawValue ?? Locale.preferredLanguages.first ?? "en-US"
+        let voice = AVSpeechSynthesisVoice(language: preferred)
+            ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix(String(preferred.prefix(2))) }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = matchingVoice ?? AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first)
+        utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            // Speech can still be attempted with the current audio session.
-        }
-
+        } catch { }
         synthesizer.speak(utterance)
     }
 
-    func startRecording(onTranscript: @escaping (String) -> Void) {
-        guard !isRecording else {
-            stopRecording()
-            return
-        }
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            guard status == .authorized else { return }
+    func startRecording(language: String, onTranscript: @escaping (String, Bool) -> Void, onError: @escaping (String) -> Void = { _ in }) {
+        guard !isRecording else { stopRecording(); return }
+        SFSpeechRecognizer.requestAuthorization { [weak self] authorization in
+            guard authorization == .authorized else {
+                DispatchQueue.main.async { onError("Allow Speech Recognition in Settings to use Voice Mode.") }
+                return
+            }
             AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                guard granted else { return }
+                guard granted else {
+                    DispatchQueue.main.async { onError("Allow microphone access in Settings to use Voice Mode.") }
+                    return
+                }
                 Task { @MainActor in
-                    self?.beginRecognition(onTranscript: onTranscript)
+                    self?.beginRecognition(language: language, onTranscript: onTranscript, onError: onError)
                 }
             }
         }
     }
 
-    private func beginRecognition(onTranscript: @escaping (String) -> Void) {
-        guard let recognizer, recognizer.isAvailable else { return }
+    private func beginRecognition(language: String, onTranscript: @escaping (String, Bool) -> Void, onError: @escaping (String) -> Void) {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
+            onError("Speech recognition for this language is unavailable on this iPad.")
+            return
+        }
+        guard recognizer.supportsOnDeviceRecognition else {
+            onError("Offline recognition is unavailable for this language. Download its Dictation language in iPad Settings, then try again.")
+            return
+        }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: .duckOthers)
+            try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: [.duckOthers])
             try AVAudioSession.sharedInstance().setActive(true)
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
+            request.requiresOnDeviceRecognition = true
             recognitionRequest = request
-            let inputNode = audioEngine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                request.append(buffer)
-            }
+            recognitionTask?.cancel()
+            let node = audioEngine.inputNode
+            node.installTap(onBus: 0, bufferSize: 1024, format: node.outputFormat(forBus: 0)) { buffer, _ in request.append(buffer) }
             audioEngine.prepare()
             try audioEngine.start()
             isRecording = true
             recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 if let result {
-                    DispatchQueue.main.async {
-                        onTranscript(result.bestTranscription.formattedString)
-                    }
+                    DispatchQueue.main.async { onTranscript(result.bestTranscription.formattedString, result.isFinal) }
                 }
-                if error != nil || result?.isFinal == true {
-                    Task { @MainActor in self?.stopRecording() }
+                if let error {
+                    Task { @MainActor in self?.finishAudioCapture(); onError(error.localizedDescription) }
+                } else if result?.isFinal == true {
+                    Task { @MainActor in self?.finishAudioCapture() }
                 }
             }
         } catch {
-            stopRecording()
+            finishAudioCapture()
+            onError(error.localizedDescription)
         }
     }
 
-    private func stopRecording() {
+    func stopRecording() { finishAudioCapture() }
+    private func finishAudioCapture() {
         if audioEngine.isRunning {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
         }
         recognitionRequest?.endAudio()
-        recognitionTask?.cancel()
         recognitionRequest = nil
-        recognitionTask = nil
         isRecording = false
         try? AVAudioSession.sharedInstance().setActive(false)
     }
