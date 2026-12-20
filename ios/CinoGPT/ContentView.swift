@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Speech
 import AVFoundation
+import NaturalLanguage
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -306,8 +307,31 @@ private final class SpeechManager: ObservableObject {
 
     func speak(_ text: String) {
         synthesizer.stopSpeaking(at: .immediate)
+
+        // Detect the language of the actual reply instead of always using
+        // the iPad's default voice (which may be a different language).
+        let languageDetector = NLLanguageRecognizer()
+        languageDetector.processString(text)
+        let detectedLanguage = languageDetector.dominantLanguage?.rawValue
+
+        let matchingVoice = detectedLanguage.flatMap { code in
+            AVSpeechSynthesisVoice(language: code)
+                ?? AVSpeechSynthesisVoice.speechVoices().first {
+                    $0.language == code || $0.language.hasPrefix(code + "-")
+                }
+        }
+
         let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = matchingVoice ?? AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            // Speech can still be attempted with the current audio session.
+        }
+
         synthesizer.speak(utterance)
     }
 
