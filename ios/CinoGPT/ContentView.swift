@@ -30,9 +30,15 @@ struct ContentView: View {
                     Circle()
                         .fill(modelManager.isLoaded ? .green : .orange)
                         .frame(width: 8, height: 8)
-                    Text(modelManager.statusText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(modelManager.statusText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Text(modelManager.visionStatusText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     Button {
                         Task {
