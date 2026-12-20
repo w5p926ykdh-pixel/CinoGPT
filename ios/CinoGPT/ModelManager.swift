@@ -191,14 +191,16 @@ final class ModelManager: ObservableObject {
         \(autoHumour ? "Auto-Humour is ON. Use a lively, conversational writing style: concise but expressive, clever dry humour and light sarcasm when appropriate, natural reactions, occasional playful phrasing, and a few well-placed emojis. Be warm and genuinely helpful underneath the jokes. Never force humour into serious, sensitive, or safety-related topics. Do not claim to be ChatGPT or copy exact responses; use this as a general style guide." : "")
         """
 
+        let recentMessages = Array(messages.suffix(12))
         var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
-        for message in messages.suffix(12) {
+        for (index, message) in recentMessages.enumerated() {
             let role = message.role == "assistant" ? "assistant" : "user"
-            prompt += "<|im_start|>\(role)\n\(message.content)<|im_end|>\n"
+            let marker = (index == recentMessages.count - 1 && imageData != nil) ? "\n<__media__>" : ""
+            prompt += "<|im_start|>\(role)\n\(message.content)\(marker)<|im_end|>\n"
         }
         prompt += "<|im_start|>assistant\n"
 
-        return try await engine.generate(prompt: prompt)
+        return try await selectedEngine.generate(prompt: prompt, imageData: imageData)
     }
 }
 
