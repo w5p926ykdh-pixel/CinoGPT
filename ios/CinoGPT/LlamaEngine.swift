@@ -173,7 +173,7 @@ actor LlamaEngine {
             pointer,
             Int32(capacity),
             true,
-            false
+            true
         )
 
         guard count > 0 else {
