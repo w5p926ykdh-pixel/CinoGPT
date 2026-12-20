@@ -491,7 +491,7 @@ private struct VoiceModeView: View {
         Task {
             defer { isThinking = false }
             do {
-                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour)
+                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour, responseLanguage: language)
                 messages.append(ChatMessage(role: "assistant", content: reply))
                 status = "Ready. Speak whenever you are."
                 if speakReplies { speechManager.speak(reply, language: language) }
