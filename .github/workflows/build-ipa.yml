@@ -33,7 +33,7 @@ jobs:
           mkdir -p ios/Frameworks
 
           curl -fL \
-            "https://github.com/w5p926ykdh-pixel/CinoGPT/releases/latest/download/llama-xcframework.zip" \
+            "https://github.com/w5p926ykdh-pixel/CinoGPT/releases/download/Zip/llama-xcframework.zip" \
             -o /tmp/llama-xcframework.zip
 
           unzip -q /tmp/llama-xcframework.zip \
