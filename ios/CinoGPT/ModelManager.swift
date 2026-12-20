@@ -95,12 +95,12 @@ final class ModelManager: ObservableObject {
         Answer naturally, explain things clearly, and admit when you do not know.
         """
 
-        var prompt = "<|im_start|>system\\n\(system)<|im_end|>\\n"
+        var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
         for message in messages.suffix(12) {
             let role = message.role == "assistant" ? "assistant" : "user"
-            prompt += "<|im_start|>\(role)\\n\(message.content)<|im_end|>\\n"
+            prompt += "<|im_start|>\(role)\n\(message.content)<|im_end|>\n"
         }
-        prompt += "<|im_start|>assistant\\n"
+        prompt += "<|im_start|>assistant\n"
 
         return try await engine.generate(prompt: prompt)
     }
