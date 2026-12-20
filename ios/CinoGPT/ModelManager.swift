@@ -92,7 +92,7 @@ final class ModelManager: ObservableObject {
         }
     }
 
-    func generateReply(for messages: [ChatMessage], humour: Double = 0.35, emojiLevel: Int = 1) async throws -> String {
+    func generateReply(for messages: [ChatMessage], humour: Double = 0.35, emojiLevel: Int = 1, autoHumour: Bool = false) async throws -> String {
         guard let engine else {
             throw ModelManagerError.noModel
         }
@@ -100,8 +100,9 @@ final class ModelManager: ObservableObject {
         let system = """
         You are CinoGPT, a helpful, intelligent and friendly AI.
         Answer naturally, explain things clearly, and admit when you do not know.
-        Humour level: \(Int(humour * 100))/100. At low levels, stay straightforward; at high levels, be playful and witty without being distracting.
-        Emoji frequency: \(emojiLevel). 0 = none, 1 = occasional, 2 = frequent, 3 = very frequent. Follow this preference naturally.
+        Humour level: \(autoHumour ? 78 : Int(humour * 100))/100. At low levels, stay straightforward; at high levels, be playful and witty without being distracting.
+        Emoji frequency: \(autoHumour ? 2 : emojiLevel). 0 = none, 1 = occasional, 2 = frequent, 3 = very frequent. Follow this preference naturally.
+        \(autoHumour ? "Auto-Humour is ON. Use a lively, conversational writing style: concise but expressive, clever dry humour and light sarcasm when appropriate, natural reactions, occasional playful phrasing, and a few well-placed emojis. Be warm and genuinely helpful underneath the jokes. Never force humour into serious, sensitive, or safety-related topics. Do not claim to be ChatGPT or copy exact responses; use this as a general style guide." : "")
         """
 
         var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
