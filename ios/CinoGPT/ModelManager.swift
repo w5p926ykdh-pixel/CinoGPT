@@ -8,6 +8,7 @@ final class ModelManager: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var modelName: String?
     @Published var errorMessage: String?
+    @Published private(set) var visionStatusText = "Preparing Vision folder…"
 
     private var engine: LlamaEngine?
 
@@ -21,6 +22,42 @@ final class ModelManager: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
+    /// User-facing folder: Files > On My iPad > CinoGPT > Vision
+    private var visionDirectory: URL {
+        documentsDirectory.appendingPathComponent("Vision", isDirectory: true)
+    }
+
+    private func prepareVisionFolderAndInspectFiles() throws {
+        try FileManager.default.createDirectory(
+            at: visionDirectory,
+            withIntermediateDirectories: true
+        )
+
+        let files = try FileManager.default.contentsOfDirectory(
+            at: visionDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )
+        let ggufFiles = files.filter { $0.pathExtension.lowercased() == "gguf" }
+        let projector = ggufFiles.first {
+            $0.lastPathComponent.lowercased().contains("mmproj")
+        }
+        let visionModel = ggufFiles.first {
+            !$0.lastPathComponent.lowercased().contains("mmproj")
+        }
+
+        switch (visionModel, projector) {
+        case (.some, .some):
+            visionStatusText = "Both vision files found · vision runtime integration still required"
+        case (.none, .some):
+            visionStatusText = "Projector found · add the matching Qwen3-VL model GGUF"
+        case (.some, .none):
+            visionStatusText = "Vision model found · add its matching mmproj GGUF"
+        case (.none, .none):
+            visionStatusText = "Vision folder ready · add both vision GGUF files"
+        }
+    }
+
     func loadModelFromDocumentsIfPresent() async {
         guard !isLoading, !isLoaded else { return }
 
@@ -31,6 +68,8 @@ final class ModelManager: ObservableObject {
                 at: documentsDirectory,
                 withIntermediateDirectories: true
             )
+
+            try prepareVisionFolderAndInspectFiles()
 
             let files = try FileManager.default.contentsOfDirectory(
                 at: documentsDirectory,
