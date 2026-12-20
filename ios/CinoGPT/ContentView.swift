@@ -515,14 +515,46 @@ private final class SpeechManager: ObservableObject {
 
     func speak(_ text: String, language: String? = nil) {
         synthesizer.stopSpeaking(at: .immediate)
+
         let detector = NLLanguageRecognizer()
         detector.processString(text)
         let preferred = language ?? detector.dominantLanguage?.rawValue ?? Locale.preferredLanguages.first ?? "en-US"
+        let languageCode = String(preferred.prefix(2)).lowercased()
+
+        // Prefer Apple's higher-quality downloaded voices for the requested language.
+        let matchingVoices = AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.lowercased().hasPrefix(languageCode) }
+            .sorted { lhs, rhs in
+                func qualityRank(_ quality: AVSpeechSynthesisVoiceQuality) -> Int {
+                    switch quality {
+                    case .premium: return 3
+                    case .enhanced: return 2
+                    default: return 1
+                    }
+                }
+                return qualityRank(lhs.quality) > qualityRank(rhs.quality)
+            }
+
         let voice = AVSpeechSynthesisVoice(language: preferred)
-            ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix(String(preferred.prefix(2))) }
-        let utterance = AVSpeechUtterance(string: text)
+            .flatMap { exactVoice in
+                exactVoice.quality == .default
+                    ? (matchingVoices.first(where: { $0.quality != .default }) ?? exactVoice)
+                    : exactVoice
+            }
+            ?? matchingVoices.first
+            ?? AVSpeechSynthesisVoice(language: preferred)
+
+        // Speak readable text rather than announcing Markdown punctuation.
+        let readableText = (try? AttributedString(markdown: text))
+            .map { String($0.characters) } ?? text
+        let utterance = AVSpeechUtterance(string: readableText)
         utterance.voice = voice
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.94
+        utterance.pitchMultiplier = 1.02
+        utterance.volume = 1.0
+        utterance.preUtteranceDelay = 0.08
+        utterance.postUtteranceDelay = 0.12
+
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try AVAudioSession.sharedInstance().setActive(true)
