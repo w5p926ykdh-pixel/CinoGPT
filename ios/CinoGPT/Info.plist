@@ -20,6 +20,10 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CinoGPT uses the microphone for voice input when you tap the microphone button.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>CinoGPT uses speech recognition to turn your voice into chat messages.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
