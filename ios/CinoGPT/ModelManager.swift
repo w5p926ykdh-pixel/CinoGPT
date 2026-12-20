@@ -14,14 +14,36 @@ final class ModelManager: ObservableObject {
     var statusText: String {
         if isLoading { return "Loading model…" }
         if isLoaded, let modelName { return "Ready · \(modelName)" }
-        return "No model loaded"
+        return "No model loaded · Add a .gguf file in Files"
+    }
+
+    private var documentsDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    func loadModelFromDocumentsIfPresent() async {
+        guard !isLoading, !isLoaded else { return }
+
+        do {
+            let files = try FileManager.default.contentsOfDirectory(
+                at: documentsDirectory,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            )
+            guard let modelURL = files
+                .filter({ $0.pathExtension.lowercased() == "gguf" })
+                .sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+                .first else { return }
+
+            await loadModel(at: modelURL)
+        } catch {
+            errorMessage = "Couldn't check the CinoGPT folder: \(error.localizedDescription)"
+        }
     }
 
     func importAndLoad(from sourceURL: URL) async {
         guard !isLoading else { return }
-        isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
 
         let hasAccess = sourceURL.startAccessingSecurityScopedResource()
         defer {
@@ -29,30 +51,37 @@ final class ModelManager: ObservableObject {
         }
 
         do {
-            let documents = FileManager.default.urls(
-                for: .documentDirectory,
-                in: .userDomainMask
-            )[0]
-            let destination = documents.appendingPathComponent(
-                sourceURL.lastPathComponent
-            )
-
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
+            let destination = documentsDirectory.appendingPathComponent(sourceURL.lastPathComponent)
+            if sourceURL.standardizedFileURL != destination.standardizedFileURL {
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.copyItem(at: sourceURL, to: destination)
             }
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            await loadModel(at: destination)
+        } catch {
+            errorMessage = "Couldn't copy the model: \(error.localizedDescription)"
+        }
+    }
 
+    private func loadModel(at url: URL) async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
             let loadedEngine = try await Task.detached(priority: .userInitiated) {
-                try LlamaEngine.load(path: destination.path)
+                try LlamaEngine.load(path: url.path)
             }.value
 
             engine = loadedEngine
-            modelName = destination.lastPathComponent
+            modelName = url.lastPathComponent
             isLoaded = true
         } catch {
             isLoaded = false
             engine = nil
-            errorMessage = error.localizedDescription
+            errorMessage = "Couldn't load \(url.lastPathComponent): \(error.localizedDescription)"
         }
     }
 
@@ -66,12 +95,12 @@ final class ModelManager: ObservableObject {
         Answer naturally, explain things clearly, and admit when you do not know.
         """
 
-        var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
+        var prompt = "<|im_start|>system\\n\(system)<|im_end|>\\n"
         for message in messages.suffix(12) {
             let role = message.role == "assistant" ? "assistant" : "user"
-            prompt += "<|im_start|>\(role)\n\(message.content)<|im_end|>\n"
+            prompt += "<|im_start|>\(role)\\n\(message.content)<|im_end|>\\n"
         }
-        prompt += "<|im_start|>assistant\n"
+        prompt += "<|im_start|>assistant\\n"
 
         return try await engine.generate(prompt: prompt)
     }
@@ -81,6 +110,6 @@ enum ModelManagerError: LocalizedError {
     case noModel
 
     var errorDescription: String? {
-        "Import your Qwen GGUF model before sending a message."
+        "Put a .gguf model in Files > On My iPad > CinoGPT, then reopen the app."
     }
 }
