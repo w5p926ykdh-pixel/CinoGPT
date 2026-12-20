@@ -51,7 +51,9 @@ final class ModelManager: ObservableObject {
 
         switch (visionModel, projector) {
         case (.some, .some):
-            visionStatusText = "Both vision files found · loading vision runtime…"
+            visionStatusText = visionEngine == nil
+                ? "Both vision files found · loading vision runtime…"
+                : "Vision ready · Qwen3-VL loaded"
         case (.none, .some):
             visionStatusText = "Projector found · add the matching Qwen3-VL model GGUF"
         case (.some, .none):
