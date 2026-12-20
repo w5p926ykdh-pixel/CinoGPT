@@ -1,9 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import Speech
+import AVFoundation
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var modelManager = ModelManager()
+    @StateObject private var speechManager = SpeechManager()
+    @AppStorage("cinogpt.humour") private var humour = 0.35
+    @AppStorage("cinogpt.emojiLevel") private var emojiLevel = 1
+    @State private var showingSettings = false
     @State private var messages: [ChatMessage] = [
         ChatMessage(role: "assistant", content: "Hi! I'm CinoGPT. Import your GGUF model to get started.")
     ]
@@ -98,6 +104,22 @@ struct ContentView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack {
+                        Button {
+                            if let latest = messages.last(where: { $0.role == "assistant" }) {
+                                speechManager.speak(latest.content)
+                            }
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                        }
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         messages = [
@@ -109,6 +131,9 @@ struct ContentView: View {
                     }
                     .disabled(isSending)
                 }
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsView(humour: $humour, emojiLevel: $emojiLevel)
             }
             .fileImporter(
                 isPresented: $showingModelImporter,
@@ -134,6 +159,17 @@ struct ContentView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 10) {
+            Button {
+                speechManager.startRecording { transcript in
+                    input = transcript
+                }
+            } label: {
+                Image(systemName: speechManager.isRecording ? "waveform" : "mic")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(speechManager.isRecording ? .red : .primary)
+                    .frame(width: 40, height: 42)
+            }
+            .disabled(isSending || !modelManager.isLoaded)
             TextField("Message CinoGPT…", text: $input, axis: .vertical)
                 .lineLimit(1...5)
                 .padding(12)
@@ -172,7 +208,7 @@ struct ContentView: View {
         Task {
             defer { isSending = false }
             do {
-                let reply = try await modelManager.generateReply(for: messages)
+                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel)
                 messages.append(ChatMessage(role: "assistant", content: reply))
             } catch {
                 errorText = error.localizedDescription
@@ -204,5 +240,134 @@ private struct MessageBubble: View {
         }
         .padding(.horizontal)
         .frame(maxWidth: .infinity)
+    }
+}
+
+
+private struct SettingsView: View {
+    @Binding var humour: Double
+    @Binding var emojiLevel: Int
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Personality") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Humour")
+                            Spacer()
+                            Text(humour < 0.25 ? "Serious" : humour < 0.65 ? "Balanced" : "Playful")
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $humour, in: 0...1)
+                        HStack {
+                            Text("Serious")
+                            Spacer()
+                            Text("Playful")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Emojis") {
+                    Picker("Emoji frequency", selection: $emojiLevel) {
+                        Text("None").tag(0)
+                        Text("Occasional").tag(1)
+                        Text("Frequent").tag(2)
+                        Text("A lot").tag(3)
+                    }
+                }
+                Section {
+                    Text("These preferences are added to CinoGPT's system prompt. The model may not follow them perfectly every time.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class SpeechManager: ObservableObject {
+    @Published private(set) var isRecording = false
+    private let audioEngine = AVAudioEngine()
+    private let synthesizer = AVSpeechSynthesizer()
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private let recognizer = SFSpeechRecognizer()
+
+    func speak(_ text: String) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        synthesizer.speak(utterance)
+    }
+
+    func startRecording(onTranscript: @escaping (String) -> Void) {
+        guard !isRecording else {
+            stopRecording()
+            return
+        }
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            guard status == .authorized else { return }
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                guard granted else { return }
+                Task { @MainActor in
+                    self?.beginRecognition(onTranscript: onTranscript)
+                }
+            }
+        }
+    }
+
+    private func beginRecognition(onTranscript: @escaping (String) -> Void) {
+        guard let recognizer, recognizer.isAvailable else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: .duckOthers)
+            try AVAudioSession.sharedInstance().setActive(true)
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+            recognitionRequest = request
+            let inputNode = audioEngine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                request.append(buffer)
+            }
+            audioEngine.prepare()
+            try audioEngine.start()
+            isRecording = true
+            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                if let result {
+                    DispatchQueue.main.async {
+                        onTranscript(result.bestTranscription.formattedString)
+                    }
+                }
+                if error != nil || result?.isFinal == true {
+                    Task { @MainActor in self?.stopRecording() }
+                }
+            }
+        } catch {
+            stopRecording()
+        }
+    }
+
+    private func stopRecording() {
+        if audioEngine.isRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionRequest = nil
+        recognitionTask = nil
+        isRecording = false
+        try? AVAudioSession.sharedInstance().setActive(false)
     }
 }
