@@ -10,6 +10,7 @@ struct ContentView: View {
     @StateObject private var speechManager = SpeechManager()
     @AppStorage("cinogpt.humour") private var humour = 0.35
     @AppStorage("cinogpt.emojiLevel") private var emojiLevel = 1
+    @AppStorage("cinogpt.autoHumour") private var autoHumour = false
     @State private var showingSettings = false
     @State private var messages: [ChatMessage] = [
         ChatMessage(role: "assistant", content: "Hi! I'm CinoGPT. Import your GGUF model to get started.")
@@ -106,7 +107,16 @@ struct ContentView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack {
+                    HStack(spacing: 12) {
+                        Button {
+                            autoHumour.toggle()
+                        } label: {
+                            Label("Auto-Humour", systemImage: autoHumour ? "sparkles" : "sparkle")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(autoHumour ? Color.accentColor : Color.secondary)
+                        }
+                        .accessibilityLabel(autoHumour ? "Turn off Auto-Humour" : "Turn on Auto-Humour")
+
                         Button {
                             if let latest = messages.last(where: { $0.role == "assistant" }) {
                                 speechManager.speak(latest.content)
@@ -209,7 +219,7 @@ struct ContentView: View {
         Task {
             defer { isSending = false }
             do {
-                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel)
+                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour)
                 messages.append(ChatMessage(role: "assistant", content: reply))
             } catch {
                 errorText = error.localizedDescription
