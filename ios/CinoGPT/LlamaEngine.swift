@@ -1,9 +1,13 @@
 import Foundation
+import UIKit
 import llama
 
 enum LlamaEngineError: LocalizedError {
     case modelLoadFailed
     case contextCreationFailed
+    case visionLoadFailed
+    case visionNotAvailable
+    case imageDecodeFailed
     case tokenizationFailed
     case promptTooLong
     case evaluationFailed
@@ -12,6 +16,9 @@ enum LlamaEngineError: LocalizedError {
         switch self {
         case .modelLoadFailed: return "The GGUF model could not be loaded."
         case .contextCreationFailed: return "Could not create the llama.cpp context."
+        case .visionLoadFailed: return "The mmproj vision projector could not be loaded."
+        case .visionNotAvailable: return "Vision is not ready. Check that the matching Qwen3-VL model and mmproj are in Files > CinoGPT > Vision."
+        case .imageDecodeFailed: return "The selected photo could not be decoded."
         case .tokenizationFailed: return "Could not tokenize the prompt."
         case .promptTooLong: return "This conversation is too long. Start a new chat."
         case .evaluationFailed: return "llama.cpp failed while generating a response."
@@ -42,14 +49,16 @@ actor LlamaEngine {
     private let context: OpaquePointer
     private let vocab: OpaquePointer
     private let batch: OpaquePointer
+    private let visionContext: OpaquePointer?
     private var sampler: UnsafeMutablePointer<llama_sampler>
 
     private let contextSize: Int32 = 2048
     private let maximumNewTokens: Int32 = 384
 
-    private init(model: OpaquePointer, context: OpaquePointer) {
+    private init(model: OpaquePointer, context: OpaquePointer, visionContext: OpaquePointer?) {
         self.model = model
         self.context = context
+        self.visionContext = visionContext
         self.vocab = llama_model_get_vocab(model)
         self.batch = llama_batch_ext_init(context)
 
@@ -62,12 +71,13 @@ actor LlamaEngine {
     deinit {
         llama_sampler_free(sampler)
         llama_batch_ext_free(batch)
+        if let visionContext { mtmd_free(visionContext) }
         llama_model_free(model)
         llama_free(context)
         llama_backend_free()
     }
 
-    static func load(path: String) throws -> LlamaEngine {
+    static func load(path: String, mmprojPath: String? = nil) throws -> LlamaEngine {
         llama_backend_init()
 
         var modelParameters = llama_model_default_params()
@@ -80,7 +90,7 @@ actor LlamaEngine {
 
         let threads = Int32(max(1, min(6, ProcessInfo.processInfo.processorCount - 2)))
         var contextParameters = llama_context_default_params()
-        contextParameters.n_ctx = 2048
+        contextParameters.n_ctx = 4096
         contextParameters.n_threads = threads
         contextParameters.n_threads_batch = threads
 
@@ -90,49 +100,61 @@ actor LlamaEngine {
             throw LlamaEngineError.contextCreationFailed
         }
 
-        return LlamaEngine(model: model, context: context)
+        var visionContext: OpaquePointer?
+        if let mmprojPath {
+            var visionParameters = mtmd_context_params_default()
+            visionParameters.use_gpu = true
+            visionParameters.n_threads = threads
+            visionContext = mtmd_init_from_file(mmprojPath, model, visionParameters)
+            guard visionContext != nil else {
+                llama_free(context)
+                llama_model_free(model)
+                llama_backend_free()
+                throw LlamaEngineError.visionLoadFailed
+            }
+        }
+
+        return LlamaEngine(model: model, context: context, visionContext: visionContext)
     }
 
-    func generate(prompt: String) throws -> String {
+    func generate(prompt: String, imageData: Data? = nil) throws -> String {
         llama_memory_clear(llama_get_memory(context), true)
         resetSampler()
 
-        let tokens = try tokenize(prompt)
-        let availableContext = Int(llama_n_ctx(context))
-        guard tokens.count + Int(maximumNewTokens) < availableContext else {
-            throw LlamaEngineError.promptTooLong
-        }
+        var position: Int32
+        if let imageData {
+            position = try evaluateVisionPrompt(prompt, imageData: imageData)
+        } else {
+            let tokens = try tokenize(prompt)
+            let availableContext = Int(llama_n_ctx(context))
+            guard tokens.count + Int(maximumNewTokens) < availableContext else {
+                throw LlamaEngineError.promptTooLong
+            }
 
-        llama_batch_ext_clear(batch)
+            llama_batch_ext_clear(batch)
+            for index in tokens.indices {
+                let result = addToken(
+                    to: batch,
+                    token: tokens[index],
+                    position: Int32(index),
+                    sequence: 0,
+                    outputLogits: index == tokens.count - 1
+                )
+                guard result >= 0 else { throw LlamaEngineError.evaluationFailed }
+            }
 
-        for index in tokens.indices {
-            let result = addToken(
-                to: batch,
-                token: tokens[index],
-                position: Int32(index),
-                sequence: 0,
-                outputLogits: index == tokens.count - 1
-            )
-            guard result >= 0 else {
+            guard llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else {
                 throw LlamaEngineError.evaluationFailed
             }
+            position = Int32(tokens.count)
         }
 
-        guard llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else {
-            throw LlamaEngineError.evaluationFailed
-        }
-
-        var position = Int32(tokens.count)
         var output: [UInt8] = []
-
         for _ in 0..<maximumNewTokens {
             let token = llama_sampler_sample(sampler, context, -1)
-            if llama_vocab_is_eog(vocab, token) {
-                break
-            }
+            if llama_vocab_is_eog(vocab, token) { break }
 
             output.append(contentsOf: tokenToBytes(token))
-
             llama_batch_ext_clear(batch)
             let result = addToken(
                 to: batch,
@@ -145,12 +167,91 @@ actor LlamaEngine {
                   llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else {
                 throw LlamaEngineError.evaluationFailed
             }
-
             position += 1
         }
 
         return String(decoding: output, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func evaluateVisionPrompt(_ prompt: String, imageData: Data) throws -> Int32 {
+        guard let visionContext else { throw LlamaEngineError.visionNotAvailable }
+        guard let image = UIImage(data: imageData), let cgImage = image.cgImage else {
+            throw LlamaEngineError.imageDecodeFailed
+        }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { throw LlamaEngineError.imageDecodeFailed }
+
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let base = buffer.baseAddress,
+                  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let bitmap = CGContext(
+                    data: base,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return false }
+            bitmap.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard rendered else { throw LlamaEngineError.imageDecodeFailed }
+
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for pixel in 0..<(width * height) {
+            rgb[pixel * 3] = rgba[pixel * 4]
+            rgb[pixel * 3 + 1] = rgba[pixel * 4 + 1]
+            rgb[pixel * 3 + 2] = rgba[pixel * 4 + 2]
+        }
+
+        let bitmap: OpaquePointer? = rgb.withUnsafeBufferPointer { pixels in
+            mtmd_bitmap_init(UInt32(width), UInt32(height), pixels.baseAddress)
+        }
+        guard let bitmap else { throw LlamaEngineError.imageDecodeFailed }
+        defer { mtmd_bitmap_free(bitmap) }
+
+        guard let chunks = mtmd_input_chunks_init() else {
+            throw LlamaEngineError.evaluationFailed
+        }
+        defer { mtmd_input_chunks_free(chunks) }
+
+        var result: Int32 = -1
+        let markerPrompt = prompt
+        markerPrompt.withCString { promptPointer in
+            var inputText = mtmd_input_text(
+                text: promptPointer,
+                text_len: markerPrompt.utf8.count,
+                add_special: true,
+                parse_special: true
+            )
+            var bitmapPointer: OpaquePointer? = bitmap
+            result = mtmd_tokenize(visionContext, chunks, &inputText, &bitmapPointer, 1)
+        }
+        guard result == 0 else { throw LlamaEngineError.tokenizationFailed }
+
+        var newPosition: llama_pos = 0
+        let evaluation = mtmd_helper_eval_chunks(
+            visionContext,
+            context,
+            chunks,
+            0,
+            0,
+            llama_n_batch(context),
+            true,
+            &newPosition
+        )
+        guard evaluation == 0 else { throw LlamaEngineError.evaluationFailed }
+
+        let availableContext = Int(llama_n_ctx(context))
+        guard Int(newPosition) + Int(maximumNewTokens) < availableContext else {
+            throw LlamaEngineError.promptTooLong
+        }
+        return Int32(newPosition)
     }
 
     private func resetSampler() {
@@ -176,10 +277,7 @@ actor LlamaEngine {
             true
         )
 
-        guard count > 0 else {
-            throw LlamaEngineError.tokenizationFailed
-        }
-
+        guard count > 0 else { throw LlamaEngineError.tokenizationFailed }
         return Array(UnsafeBufferPointer(start: pointer, count: Int(count)))
     }
 
@@ -190,23 +288,16 @@ actor LlamaEngine {
         defer { pointer.deallocate() }
 
         let count = llama_token_to_piece(vocab, token, pointer, Int32(capacity), 0, false)
-
         if count >= 0 {
-            return UnsafeBufferPointer(start: pointer, count: Int(count))
-                .map { UInt8(bitPattern: $0) }
+            return UnsafeBufferPointer(start: pointer, count: Int(count)).map { UInt8(bitPattern: $0) }
         }
 
         let required = Int(-count)
         let larger = UnsafeMutablePointer<CChar>.allocate(capacity: required)
         larger.initialize(repeating: 0, count: required)
         defer { larger.deallocate() }
-
-        let largerCount = llama_token_to_piece(
-            vocab, token, larger, Int32(required), 0, false
-        )
+        let largerCount = llama_token_to_piece(vocab, token, larger, Int32(required), 0, false)
         guard largerCount > 0 else { return [] }
-
-        return UnsafeBufferPointer(start: larger, count: Int(largerCount))
-            .map { UInt8(bitPattern: $0) }
+        return UnsafeBufferPointer(start: larger, count: Int(largerCount)).map { UInt8(bitPattern: $0) }
     }
 }
