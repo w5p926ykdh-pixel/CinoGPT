@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import Speech
 import AVFoundation
 import NaturalLanguage
+import PhotosUI
 
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -19,6 +20,8 @@ struct ContentView: View {
     @State private var isSending = false
     @State private var errorText: String?
     @State private var showingModelImporter = false
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var selectedPhotoImage: UIImage?
 
     var body: some View {
         NavigationStack {
@@ -98,6 +101,21 @@ struct ContentView: View {
             .task {
                 await modelManager.loadModelFromDocumentsIfPresent()
             }
+            .onChange(of: selectedPhoto) { item in
+                guard let item else {
+                    selectedPhotoImage = nil
+                    return
+                }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let image = UIImage(data: data) {
+                        selectedPhotoImage = image
+                    } else {
+                        errorText = "Couldn't load that photo."
+                        selectedPhoto = nil
+                    }
+                }
+            }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
                     Task {
@@ -169,12 +187,47 @@ struct ContentView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Button {
-                speechManager.startRecording { transcript in
-                    input = transcript
+        VStack(spacing: 8) {
+            if let selectedPhotoImage {
+                HStack(spacing: 10) {
+                    Image(uiImage: selectedPhotoImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 58, height: 58)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Photo selected")
+                            .font(.subheadline.weight(.medium))
+                        Text("Photo understanding is not enabled yet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        selectedPhoto = nil
+                        self.selectedPhotoImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Remove selected photo")
                 }
-            } label: {
+                .padding(.horizontal)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $selectedPhoto, matching: .images, photoLibrary: .shared()) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 19, weight: .medium))
+                        .frame(width: 40, height: 42)
+                }
+                .disabled(isSending || !modelManager.isLoaded)
+                .accessibilityLabel("Choose a photo")
+
+                Button {
+                    speechManager.startRecording { transcript in
+                        input = transcript
+                    }
+                } label: {
                 Image(systemName: speechManager.isRecording ? "waveform" : "mic")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(speechManager.isRecording ? .red : .primary)
@@ -196,8 +249,9 @@ struct ContentView: View {
                     .clipShape(Circle())
             }
             .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !modelManager.isLoaded)
+            }
+            .padding(.horizontal)
         }
-        .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
     }
@@ -213,7 +267,10 @@ struct ContentView: View {
 
         input = ""
         errorText = nil
-        messages.append(ChatMessage(role: "user", content: text))
+        let photoNote = selectedPhotoImage == nil ? "" : "\n[Photo selected, but this model build cannot analyze images yet.]"
+        messages.append(ChatMessage(role: "user", content: text + photoNote))
+        selectedPhoto = nil
+        selectedPhotoImage = nil
         isSending = true
 
         Task {
@@ -237,7 +294,7 @@ private struct MessageBubble: View {
         HStack {
             if isUser { Spacer(minLength: 45) }
 
-            Text(message.content)
+            Text((try? AttributedString(markdown: message.content)) ?? AttributedString(message.content))
                 .textSelection(.enabled)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 11)
