@@ -90,7 +90,7 @@ struct ContentView: View {
             }
             .fileImporter(
                 isPresented: $showingModelImporter,
-                allowedContentTypes: [.data],
+                allowedContentTypes: [.item],
                 allowsMultipleSelection: false
             ) { result in
                 switch result {
