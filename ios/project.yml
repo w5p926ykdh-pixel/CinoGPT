@@ -20,11 +20,6 @@ targets:
     sources:
       - CinoGPT
 
-    info:
-      properties:
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
-
     dependencies:
       - framework: Frameworks/llama.xcframework
         embed: true
@@ -38,4 +33,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: CinoGPT
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         CODE_SIGN_STYLE: Manual
