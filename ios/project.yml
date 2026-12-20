@@ -31,8 +31,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cino.CinoGPT
         PRODUCT_NAME: CinoGPT
         TARGETED_DEVICE_FAMILY: "2"
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: CinoGPT
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
-        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: CinoGPT/Info.plist
         CODE_SIGN_STYLE: Manual
