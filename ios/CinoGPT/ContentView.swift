@@ -75,6 +75,9 @@ struct ContentView: View {
             .background(Color(uiColor: .systemBackground))
             .navigationTitle("CinoGPT")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await modelManager.loadModelFromDocumentsIfPresent()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
