@@ -241,7 +241,7 @@ actor LlamaEngine {
             chunks,
             0,
             0,
-            llama_n_batch(context),
+            Int32(llama_n_batch(context)),
             true,
             &newPosition
         )
