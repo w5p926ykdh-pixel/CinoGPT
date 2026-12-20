@@ -92,7 +92,7 @@ final class ModelManager: ObservableObject {
         }
     }
 
-    func generateReply(for messages: [ChatMessage]) async throws -> String {
+    func generateReply(for messages: [ChatMessage], humour: Double = 0.35, emojiLevel: Int = 1) async throws -> String {
         guard let engine else {
             throw ModelManagerError.noModel
         }
@@ -100,6 +100,8 @@ final class ModelManager: ObservableObject {
         let system = """
         You are CinoGPT, a helpful, intelligent and friendly AI.
         Answer naturally, explain things clearly, and admit when you do not know.
+        Humour level: \(Int(humour * 100))/100. At low levels, stay straightforward; at high levels, be playful and witty without being distracting.
+        Emoji frequency: \(emojiLevel). 0 = none, 1 = occasional, 2 = frequent, 3 = very frequent. Follow this preference naturally.
         """
 
         var prompt = "<|im_start|>system\n\(system)<|im_end|>\n"
