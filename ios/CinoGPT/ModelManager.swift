@@ -216,8 +216,8 @@ final class ModelManager: ObservableObject {
             if code.hasPrefix("en") { return "English" }
             return Locale.current.localizedString(forLanguageCode: code) ?? code
         }()
-        let languageInstruction = languageName.map {
-            "LANGUAGE REQUIREMENT: Reply entirely in \\($0). Do not begin in English, do not translate the user's message, and do not switch languages unless the user explicitly asks you to. This instruction overrides your default language."
+        let languageInstruction = languageName.map { name in
+            "LANGUAGE REQUIREMENT: Reply entirely in \(name). Do not begin in English, do not translate the user's message, and do not switch languages unless the user explicitly asks you to. This instruction overrides your default language."
         } ?? "LANGUAGE REQUIREMENT: Reply in the same language as the user's latest message. Never default to English when the user writes in another language."
         let completeSystem = system + "\\n" + languageInstruction
         var prompt = "<|im_start|>system\\n\\(completeSystem)<|im_end|>\\n"
