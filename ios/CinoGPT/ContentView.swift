@@ -22,6 +22,7 @@ struct ContentView: View {
     @State private var showingModelImporter = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var selectedPhotoImage: UIImage?
+    @State private var selectedPhotoData: Data?
 
     var body: some View {
         NavigationStack {
@@ -110,11 +111,13 @@ struct ContentView: View {
             .onChange(of: selectedPhoto) { item in
                 guard let item else {
                     selectedPhotoImage = nil
+                    selectedPhotoData = nil
                     return
                 }
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let image = UIImage(data: data) {
+                        selectedPhotoData = data
                         selectedPhotoImage = image
                     } else {
                         errorText = "Couldn't load that photo."
@@ -204,7 +207,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Photo selected")
                             .font(.subheadline.weight(.medium))
-                        Text("Photo understanding is not enabled yet.")
+                        Text(modelManager.isVisionReady ? "Ready for image analysis." : "Add the matching Qwen3-VL and mmproj files in Vision.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -212,6 +215,7 @@ struct ContentView: View {
                     Button {
                         selectedPhoto = nil
                         self.selectedPhotoImage = nil
+                        self.selectedPhotoData = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -226,7 +230,7 @@ struct ContentView: View {
                         .font(.system(size: 19, weight: .medium))
                         .frame(width: 40, height: 42)
                 }
-                .disabled(isSending || !modelManager.isLoaded)
+                .disabled(isSending || !modelManager.isVisionReady)
                 .accessibilityLabel("Choose a photo")
 
                 Button {
@@ -254,7 +258,7 @@ struct ContentView: View {
                     .background(Color.accentColor)
                     .clipShape(Circle())
             }
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !modelManager.isLoaded)
+            .disabled((input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedPhotoData == nil) || isSending || !modelManager.isLoaded)
             }
             .padding(.horizontal)
         }
@@ -264,25 +268,39 @@ struct ContentView: View {
 
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        let imageData = selectedPhotoData
+        guard (!text.isEmpty || imageData != nil), !isSending else { return }
 
         guard modelManager.isLoaded else {
             errorText = "Import your Qwen GGUF model first."
             return
         }
+        if imageData != nil && !modelManager.isVisionReady {
+            errorText = "Vision is not ready. Add the Qwen3-VL model and matching mmproj to the Vision folder."
+            return
+        }
 
         input = ""
         errorText = nil
-        let photoNote = selectedPhotoImage == nil ? "" : "\n[Photo selected, but this model build cannot analyze images yet.]"
-        messages.append(ChatMessage(role: "user", content: text + photoNote))
+        messages.append(ChatMessage(
+            role: "user",
+            content: text.isEmpty ? "Please describe this image." : text
+        ))
         selectedPhoto = nil
         selectedPhotoImage = nil
+        selectedPhotoData = nil
         isSending = true
 
         Task {
             defer { isSending = false }
             do {
-                let reply = try await modelManager.generateReply(for: messages, humour: humour, emojiLevel: emojiLevel, autoHumour: autoHumour)
+                let reply = try await modelManager.generateReply(
+                    for: messages,
+                    imageData: imageData,
+                    humour: humour,
+                    emojiLevel: emojiLevel,
+                    autoHumour: autoHumour
+                )
                 messages.append(ChatMessage(role: "assistant", content: reply))
             } catch {
                 errorText = error.localizedDescription
