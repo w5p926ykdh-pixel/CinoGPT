@@ -321,9 +321,13 @@ private struct MessageBubble: View {
             if isUser { Spacer(minLength: 45) }
 
             Text((try? AttributedString(markdown: message.content)) ?? AttributedString(message.content))
+                .font(.system(size: 16))
+                .lineSpacing(7)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 11)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
                 .foregroundStyle(isUser ? .white : .primary)
                 .background(
                     isUser ? Color.accentColor : Color(uiColor: .secondarySystemBackground)
@@ -333,6 +337,7 @@ private struct MessageBubble: View {
             if !isUser { Spacer(minLength: 35) }
         }
         .padding(.horizontal)
+        .frame(maxWidth: 760, alignment: isUser ? .trailing : .leading)
         .frame(maxWidth: .infinity)
     }
 }
