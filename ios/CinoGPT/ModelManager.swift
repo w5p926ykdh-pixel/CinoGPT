@@ -9,8 +9,11 @@ final class ModelManager: ObservableObject {
     @Published private(set) var modelName: String?
     @Published var errorMessage: String?
     @Published private(set) var visionStatusText = "Preparing Vision folder…"
+    @Published private(set) var isVisionReady = false
 
     private var engine: LlamaEngine?
+    private var visionEngine: LlamaEngine?
+    private var isVisionLoading = false
 
     var statusText: String {
         if isLoading { return "Loading model…" }
@@ -48,7 +51,7 @@ final class ModelManager: ObservableObject {
 
         switch (visionModel, projector) {
         case (.some, .some):
-            visionStatusText = "Both vision files found · vision runtime integration still required"
+            visionStatusText = "Both vision files found · loading vision runtime…"
         case (.none, .some):
             visionStatusText = "Projector found · add the matching Qwen3-VL model GGUF"
         case (.some, .none):
@@ -59,18 +62,17 @@ final class ModelManager: ObservableObject {
     }
 
     func loadModelFromDocumentsIfPresent() async {
-        guard !isLoading, !isLoaded else { return }
+        guard !isLoading else { return }
 
         do {
-            // Ensure the app's Documents folder exists so iOS Files can expose
-            // it as "On My iPad > CinoGPT" when file sharing is enabled.
             try FileManager.default.createDirectory(
                 at: documentsDirectory,
                 withIntermediateDirectories: true
             )
-
             try prepareVisionFolderAndInspectFiles()
+            await loadVisionModelIfPresent()
 
+            guard !isLoaded else { return }
             let files = try FileManager.default.contentsOfDirectory(
                 at: documentsDirectory,
                 includingPropertiesForKeys: [.isRegularFileKey],
@@ -84,6 +86,40 @@ final class ModelManager: ObservableObject {
             await loadModel(at: modelURL)
         } catch {
             errorMessage = "Couldn't check the CinoGPT folder: \(error.localizedDescription)"
+        }
+    }
+
+    private func loadVisionModelIfPresent() async {
+        guard visionEngine == nil, !isVisionLoading else { return }
+        isVisionLoading = true
+        defer { isVisionLoading = false }
+
+        do {
+            let files = try FileManager.default.contentsOfDirectory(
+                at: visionDirectory,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            )
+            let ggufFiles = files.filter { $0.pathExtension.lowercased() == "gguf" }
+            guard let projector = ggufFiles.first(where: {
+                $0.lastPathComponent.lowercased().contains("mmproj")
+            }), let visionModel = ggufFiles.first(where: {
+                !$0.lastPathComponent.lowercased().contains("mmproj")
+            }) else {
+                isVisionReady = false
+                return
+            }
+
+            let loadedVisionEngine = try await Task.detached(priority: .userInitiated) {
+                try LlamaEngine.load(path: visionModel.path, mmprojPath: projector.path)
+            }.value
+
+            visionEngine = loadedVisionEngine
+            isVisionReady = true
+            visionStatusText = "Vision ready · \(visionModel.lastPathComponent)"
+        } catch {
+            isVisionReady = false
+            visionStatusText = "Vision runtime failed · \(error.localizedDescription)"
         }
     }
 
@@ -131,9 +167,20 @@ final class ModelManager: ObservableObject {
         }
     }
 
-    func generateReply(for messages: [ChatMessage], humour: Double = 0.35, emojiLevel: Int = 1, autoHumour: Bool = false) async throws -> String {
-        guard let engine else {
-            throw ModelManagerError.noModel
+    func generateReply(
+        for messages: [ChatMessage],
+        imageData: Data? = nil,
+        humour: Double = 0.35,
+        emojiLevel: Int = 1,
+        autoHumour: Bool = false
+    ) async throws -> String {
+        let selectedEngine: LlamaEngine
+        if imageData != nil {
+            guard let visionEngine else { throw LlamaEngineError.visionNotAvailable }
+            selectedEngine = visionEngine
+        } else {
+            guard let engine else { throw ModelManagerError.noModel }
+            selectedEngine = engine
         }
 
         let system = """
