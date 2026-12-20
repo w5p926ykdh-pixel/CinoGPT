@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var modelManager = ModelManager()
     @State private var messages: [ChatMessage] = [
         ChatMessage(role: "assistant", content: "Hi! I'm CinoGPT. Import your GGUF model to get started.")
@@ -22,6 +23,17 @@ struct ContentView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer()
+                    Button {
+                        Task {
+                            await modelManager.loadModelFromDocumentsIfPresent()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.footnote.weight(.medium))
+                    }
+                    .accessibilityLabel("Scan CinoGPT folder")
+                    .disabled(modelManager.isLoading || modelManager.isLoaded || isSending)
+
                     Button {
                         showingModelImporter = true
                     } label: {
@@ -77,6 +89,13 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 await modelManager.loadModelFromDocumentsIfPresent()
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    Task {
+                        await modelManager.loadModelFromDocumentsIfPresent()
+                    }
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
