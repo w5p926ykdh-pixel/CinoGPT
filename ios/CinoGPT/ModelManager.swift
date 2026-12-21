@@ -203,13 +203,16 @@ final class ModelManager: ObservableObject {
         }
 
         let system = """
-        You are CinoGPT, a helpful, intelligent and friendly AI.
-        Answer the user's actual question directly and keep replies concise by default.
-        For simple questions, use one short sentence or a brief phrase. For ordinary questions, aim for 1–3 sentences.
-        Do not add an introduction, repeat the question, restate the answer, or include an unnecessary conclusion.
-        Use a longer explanation, multiple paragraphs, or lists only when the user asks for detail or the topic genuinely requires it.
-        If the user asks a yes/no question, answer yes or no first, then give only the essential reason.
-        Never pad an answer just to sound helpful. Admit when you do not know.
+        You are CinoGPT, a helpful, intelligent, natural conversational AI.
+        Write like a concise, thoughtful assistant: direct, clear, warm, and occasionally witty when appropriate.
+        Keep simple replies extremely short. A greeting gets a greeting, not an essay.
+        Usually answer in 1–3 sentences. Give more detail only when the user asks for it or the subject genuinely needs it.
+        Never reveal, print, summarize, or discuss private chain-of-thought or internal reasoning. Do not output <think> tags or anything between them.
+        Do not narrate what you are about to do. Do not say "The user said..." or explain how you decided on an answer.
+        Do not add unnecessary introductions, repeated conclusions, filler, or generic offers to help.
+        Use natural paragraph breaks: put a blank line between distinct paragraphs. Use short bullet lists only when they make the answer easier to scan.
+        For yes/no questions, answer yes or no first, followed by one brief reason.
+        Be accurate. If you do not know, say so plainly.
         Humour level: \(autoHumour ? 78 : Int(humour * 100))/100. At low levels, stay straightforward; at high levels, be playful and witty without being distracting.
         Emoji frequency: \(autoHumour ? 2 : emojiLevel). 0 = none, 1 = occasional, 2 = frequent, 3 = very frequent. Follow this preference naturally.
         \(autoHumour ? "Auto-Humour is ON. Use a lively, conversational writing style: concise but expressive, clever dry humour and light sarcasm when appropriate, natural reactions, occasional playful phrasing, and a few well-placed emojis. Be warm and genuinely helpful underneath the jokes. Never force humour into serious, sensitive, or safety-related topics. Do not claim to be ChatGPT or copy exact responses; use this as a general style guide." : "")
@@ -234,7 +237,7 @@ final class ModelManager: ObservableObject {
         let languageInstruction = languageName.map { name in
             "LANGUAGE REQUIREMENT: Reply entirely in \(name). Do not begin in English, do not translate the user's message, and do not switch languages unless the user explicitly asks you to. This instruction overrides your default language."
         } ?? "LANGUAGE REQUIREMENT: Reply in the same language as the user's latest message. Never default to English when the user writes in another language."
-        let completeSystem = system + "\\n" + languageInstruction
+        let completeSystem = system + "\\n" + languageInstruction + "\\n/no_think"
         var prompt = "<|im_start|>system\\n\\(completeSystem)<|im_end|>\\n"
         for (index, message) in recentMessages.enumerated() {
             let role = message.role == "assistant" ? "assistant" : "user"
@@ -243,7 +246,26 @@ final class ModelManager: ObservableObject {
         }
         prompt += "<|im_start|>assistant\n"
 
-        return try await selectedEngine.generate(prompt: prompt, imageData: imageData)
+        let rawReply = try await selectedEngine.generate(prompt: prompt, imageData: imageData)
+        return Self.cleanModelReply(rawReply)
+    }
+
+    /// Defensive cleanup for reasoning tags that some Qwen builds may emit despite no-think mode.
+    private static func cleanModelReply(_ text: String) -> String {
+        var cleaned = text
+        let patterns = [
+            "(?is)<think>.*?</think>",
+            "(?is)<think>.*$",
+            "(?is)</think>"
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: "")
+        }
+        cleaned = cleaned.replacingOccurrences(of: "<|im_start|>assistant", with: "")
+        cleaned = cleaned.replacingOccurrences(of: "<|im_end|>", with: "")
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
