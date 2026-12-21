@@ -90,7 +90,9 @@ actor LlamaEngine {
 
         let threads = Int32(max(1, min(6, ProcessInfo.processInfo.processorCount - 2)))
         var contextParameters = llama_context_default_params()
-        contextParameters.n_ctx = 4096
+        contextParameters.n_ctx = 2048
+        contextParameters.n_batch = 512
+        contextParameters.n_ubatch = 256
         contextParameters.n_threads = threads
         contextParameters.n_threads_batch = threads
 
