@@ -13,6 +13,7 @@ final class ModelManager: ObservableObject {
     @Published private(set) var isVisionReady = false
 
     private var engine: LlamaEngine?
+    private var textModelURL: URL?
     private var visionEngine: LlamaEngine?
     private var isVisionLoading = false
 
@@ -73,7 +74,6 @@ final class ModelManager: ObservableObject {
                 withIntermediateDirectories: true
             )
             try prepareVisionFolderAndInspectFiles()
-            await loadVisionModelIfPresent()
 
             guard !isLoaded else { return }
             let files = try FileManager.default.contentsOfDirectory(
@@ -161,6 +161,7 @@ final class ModelManager: ObservableObject {
             }.value
 
             engine = loadedEngine
+            textModelURL = url
             modelName = url.lastPathComponent
             isLoaded = true
         } catch {
@@ -180,9 +181,23 @@ final class ModelManager: ObservableObject {
     ) async throws -> String {
         let selectedEngine: LlamaEngine
         if imageData != nil {
+            // Keep only one large model resident at a time on memory-constrained iPads.
+            engine = nil
+            isLoaded = false
+            modelName = nil
+            await loadVisionModelIfPresent()
             guard let visionEngine else { throw LlamaEngineError.visionNotAvailable }
             selectedEngine = visionEngine
         } else {
+            // Release the vision model before restoring the text model.
+            if visionEngine != nil {
+                visionEngine = nil
+                isVisionReady = false
+                visionStatusText = "Vision files found · loads when an image is sent"
+            }
+            if engine == nil, let textModelURL {
+                await loadModel(at: textModelURL)
+            }
             guard let engine else { throw ModelManagerError.noModel }
             selectedEngine = engine
         }
