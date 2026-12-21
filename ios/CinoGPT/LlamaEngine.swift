@@ -10,7 +10,7 @@ enum LlamaEngineError: LocalizedError {
     case imageDecodeFailed
     case tokenizationFailed
     case promptTooLong
-    case evaluationFailed
+    case evaluationFailed(stage: String, code: Int32)
 
     var errorDescription: String? {
         switch self {
@@ -21,7 +21,8 @@ enum LlamaEngineError: LocalizedError {
         case .imageDecodeFailed: return "The selected photo could not be decoded."
         case .tokenizationFailed: return "Could not tokenize the prompt."
         case .promptTooLong: return "This conversation is too long. Start a new chat."
-        case .evaluationFailed: return "llama.cpp failed while generating a response."
+        case .evaluationFailed(let stage, let code):
+            return "llama.cpp failed during \(stage) (error code: \(code)). Try a shorter conversation or close other apps, then retry."
         }
     }
 }
@@ -142,11 +143,12 @@ actor LlamaEngine {
                     sequence: 0,
                     outputLogits: index == tokens.count - 1
                 )
-                guard result >= 0 else { throw LlamaEngineError.evaluationFailed }
+                guard result >= 0 else { throw LlamaEngineError.evaluationFailed(stage: "prompt batch setup", code: result) }
             }
 
-            guard llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else {
-                throw LlamaEngineError.evaluationFailed
+            let promptDecodeResult = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch)
+            guard promptDecodeResult == 0 else {
+                throw LlamaEngineError.evaluationFailed(stage: "initial prompt evaluation", code: promptDecodeResult)
             }
             position = Int32(tokens.count)
         }
@@ -165,9 +167,12 @@ actor LlamaEngine {
                 sequence: 0,
                 outputLogits: true
             )
-            guard result >= 0,
-                  llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else {
-                throw LlamaEngineError.evaluationFailed
+            guard result >= 0 else {
+                throw LlamaEngineError.evaluationFailed(stage: "generated-token batch setup", code: result)
+            }
+            let tokenDecodeResult = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch)
+            guard tokenDecodeResult == 0 else {
+                throw LlamaEngineError.evaluationFailed(stage: "token generation", code: tokenDecodeResult)
             }
             position += 1
         }
@@ -218,7 +223,7 @@ actor LlamaEngine {
         defer { mtmd_bitmap_free(bitmap) }
 
         guard let chunks = mtmd_input_chunks_init() else {
-            throw LlamaEngineError.evaluationFailed
+            throw LlamaEngineError.evaluationFailed(stage: "vision chunk allocation", code: -1)
         }
         defer { mtmd_input_chunks_free(chunks) }
 
@@ -247,7 +252,9 @@ actor LlamaEngine {
             true,
             &newPosition
         )
-        guard evaluation == 0 else { throw LlamaEngineError.evaluationFailed }
+        guard evaluation == 0 else {
+            throw LlamaEngineError.evaluationFailed(stage: "vision prompt evaluation", code: evaluation)
+        }
 
         let availableContext = Int(llama_n_ctx(context))
         guard Int(newPosition) + Int(maximumNewTokens) < availableContext else {
