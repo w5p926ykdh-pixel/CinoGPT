@@ -1,0 +1,64 @@
+name: Build CinoIsland IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cinoisland
+    paths:
+      - "ios/cinoisland.yml"
+      - "ios/CinoIsland/**"
+      - "ios/CinoIslandWidget/**"
+      - "ios/Shared/**"
+      - ".github/workflows/build-cinoisland.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate --spec ios/cinoisland.yml
+
+      - name: Build app
+        run: |
+          xcodebuild \
+            -project ios/CinoIsland.xcodeproj \
+            -scheme CinoIsland \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/CinoIsland.app"
+          test -d "$APP_PATH"
+          mkdir -p Payload output
+          cp -R "$APP_PATH" Payload/
+          cd Payload
+          zip -qr ../output/CinoIsland.ipa .
+          cd ..
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CinoIsland-IPA
+          path: output/CinoIsland.ipa
+          if-no-files-found: error
+          retention-days: 14
